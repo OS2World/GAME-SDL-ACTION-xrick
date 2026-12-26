@@ -11,7 +11,12 @@
  * You must not remove this notice, or any other, from this software.
  */
 
-#include <SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <SDL3/SDL.h>
+#include "sdl12_compat.h"
 
 #include <stdarg.h>   /* args for sys_panic */
 #include <fcntl.h>    /* fcntl in sys_panic */

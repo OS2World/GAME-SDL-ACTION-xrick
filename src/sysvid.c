@@ -13,7 +13,12 @@
 
 #include <stdlib.h> /* malloc */
 
-#include <SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <SDL3/SDL.h>
+#include "sdl12_compat.h"
 
 #include "system.h"
 #include "game.h"
@@ -38,7 +43,7 @@ static U8 zoom = SYSVID_ZOOM; /* actual zoom level */
 static U8 szoom = 0;  /* saved zoom level */
 static U8 fszoom = 0;  /* fullscreen zoom level */
 
-#include "img_icon.e"
+
 
 /*
  * color tables
@@ -129,39 +134,8 @@ sysvid_setGamePalette()
 void
 sysvid_chkvm(void)
 {
-  SDL_Rect **modes;
-  U8 i, mode = 0;
-
-  IFDEBUG_VIDEO(sys_printf("xrick/video: checking video modes\n"););
-
-  modes = SDL_ListModes(NULL, videoFlags|SDL_FULLSCREEN);
-
-  if (modes == (SDL_Rect **)0)
-    sys_panic("xrick/video: SDL can not find an appropriate video mode\n");
-
-  if (modes == (SDL_Rect **)-1) {
-    /* can do what you want, everything is possible */
-    IFDEBUG_VIDEO(sys_printf("xrick/video: SDL says any video mode is OK\n"););
-    fszoom = 1;
-  }
-  else {
-    IFDEBUG_VIDEO(sys_printf("xrick/video: SDL says, use these modes:\n"););
-    for (i = 0; modes[i]; i++) {
-      if (modes == NULL || (unsigned int)modes < 0x1000) continue;
-    }
-    if (fszoom != 0) {
-      IFDEBUG_VIDEO(
-        sys_printf("xrick/video: fullscreen at %dx%d w/zoom=%d\n",
-		   modes[mode]->w, modes[mode]->h, fszoom);
-	);
-    }
-    else {
-      IFDEBUG_VIDEO(
-        sys_printf("xrick/video: can not compute fullscreen zoom, use 1\n");
-	);
-      fszoom = 1;
-    }
-  }
+  /* fullscreen scales the window picture: no video modes to choose from */
+  fszoom = 1;
 }
 
 /*
@@ -170,53 +144,16 @@ sysvid_chkvm(void)
 void
 sysvid_init(void)
 {
-  SDL_Surface *s;
-  U8 *mask, tpix;
-  U32 len, i;
 
   IFDEBUG_VIDEO(printf("xrick/video: start\n"););
 
   /* SDL */
-  if (SDL_Init(SDL_INIT_VIDEO|SDL_INIT_TIMER) < 0)
+  if (!SDL_Init(SDL_INIT_VIDEO))
     sys_panic("xrick/video: could not init SDL\n");
 
   /* various WM stuff */
   SDL_WM_SetCaption("xrick", "xrick");
-  SDL_ShowCursor(SDL_DISABLE);
-  s = SDL_CreateRGBSurfaceFrom(IMG_ICON->pixels, IMG_ICON->w, IMG_ICON->h, 8, IMG_ICON->w, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff);
-  SDL_SetColors(s, (SDL_Color *)IMG_ICON->colors, 0, IMG_ICON->ncolors);
-
-  tpix = *(IMG_ICON->pixels);
-  IFDEBUG_VIDEO(
-    sys_printf("xrick/video: icon is %dx%d\n",
-	       IMG_ICON->w, IMG_ICON->h);
-    sys_printf("xrick/video: icon transp. color is #%d (%d,%d,%d)\n", tpix,
-	       IMG_ICON->colors[tpix].r,
-	       IMG_ICON->colors[tpix].g,
-	       IMG_ICON->colors[tpix].b);
-    );
-	/*
-
-	* old dirty stuff to implement transparency. SetColorKey does it
-	* on Windows w/out problems. Linux? FIXME!
-
-  len = IMG_ICON->w * IMG_ICON->h;
-  mask = (U8 *)malloc(len/8);
-  memset(mask, 0, len/8);
-  for (i = 0; i < len; i++)
-    if (IMG_ICON->pixels[i] != tpix) mask[i/8] |= (0x80 >> (i%8));
-	*/
-  /*
-   * FIXME
-   * Setting a mask produces strange results depending on the
-   * Window Manager. On fvwm2 it is shifted to the right ...
-   */
-  /*SDL_WM_SetIcon(s, mask);*/
-	SDL_SetColorKey(s,
-                    SDL_SRCCOLORKEY,
-                    SDL_MapRGB(s->format,IMG_ICON->colors[tpix].r,IMG_ICON->colors[tpix].g,IMG_ICON->colors[tpix].b));
-
-  SDL_WM_SetIcon(s, NULL);
+  SDL_HideCursor();
 
   /* video modes and screen */
   videoFlags = SDL_HWSURFACE|SDL_HWPALETTE;
@@ -268,7 +205,7 @@ sysvid_update(rect_t *rects)
   if (rects == NULL)
     return;
 
-  if (SDL_LockSurface(screen) == -1)
+  if (!SDL_LockSurface(screen))
     sys_panic("xrick/panic: SDL_LockSurface failed\n");
 
   while (rects) {
@@ -345,7 +282,7 @@ sysvid_zoom(S8 z)
     zoom += z;
     screen = initScreen(SYSVID_WIDTH * zoom,
 			SYSVID_HEIGHT * zoom,
-			screen->format->BitsPerPixel, videoFlags);
+			8, videoFlags);
     sysvid_restorePalette();
     sysvid_update(&SCREENRECT);
   }
@@ -368,7 +305,7 @@ sysvid_toggleFullscreen(void)
   }
   screen = initScreen(SYSVID_WIDTH * zoom,
 		      SYSVID_HEIGHT * zoom,
-		      screen->format->BitsPerPixel, videoFlags);
+		      8, videoFlags);
   sysvid_restorePalette();
   sysvid_update(&SCREENRECT);
 }

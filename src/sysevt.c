@@ -12,11 +12,16 @@
  */
 
 /*
- * 20021010 SDLK_n replaced by SDLK_Fn because some non-US keyboards
+ * 20021010 SDLK_N replaced by SDLK_Fn because some non-US keyboards
  *          requires that SHIFT be pressed to input numbers.
  */
 
-#include <SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <SDL3/SDL.h>
+#include "sdl12_compat.h"
 
 #include "system.h"
 #include "config.h"
@@ -41,12 +46,11 @@ processEvent()
 {
 	U16 key;
 #ifdef ENABLE_FOCUS
-	SDL_ActiveEvent *aevent;
 #endif
 
   switch (event.type) {
-  case SDL_KEYDOWN:
-    key = event.key.keysym.sym;
+  case SDL_EVENT_KEY_DOWN:
+    key = event.key.key;
     if (key == syskbd_up || key == SDLK_UP) {
       SETBIT(control_status, CONTROL_UP);
       control_last = CONTROL_UP;
@@ -111,8 +115,8 @@ processEvent()
     }
 #endif
     break;
-  case SDL_KEYUP:
-    key = event.key.keysym.sym;
+  case SDL_EVENT_KEY_UP:
+    key = event.key.key;
     if (key == syskbd_up || key == SDLK_UP) {
       CLRBIT(control_status, CONTROL_UP);
       control_last = CONTROL_UP;
@@ -146,26 +150,21 @@ processEvent()
       control_last = CONTROL_FIRE;
     }
     break;
-  case SDL_QUIT:
+  case SDL_EVENT_QUIT:
     /* player tries to close the window -- this is the same as pressing ESC */
     SETBIT(control_status, CONTROL_EXIT);
     control_last = CONTROL_EXIT;
     break;
 #ifdef ENABLE_FOCUS
-  case SDL_ACTIVEEVENT: {
-    aevent = (SDL_ActiveEvent *)&event;
-    IFDEBUG_EVENTS(
-      printf("xrick/events: active %x %x\n", aevent->gain, aevent->state);
-      );
-    if (aevent->gain == 1)
-      control_active = TRUE;
-    else
-      control_active = FALSE;
-    }
-  break;
+  case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    control_active = TRUE;
+    break;
+  case SDL_EVENT_WINDOW_FOCUS_LOST:
+    control_active = FALSE;
+    break;
 #endif
 #ifdef ENABLE_JOYSTICK
-  case SDL_JOYAXISMOTION:
+  case SDL_EVENT_JOYSTICK_AXIS_MOTION:
     IFDEBUG_EVENTS(sys_printf("xrick/events: joystick\n"););
     if (event.jaxis.axis == 0) {  /* left-right */
       if (event.jaxis.value < -SYSJOY_RANGE) {  /* left */
@@ -196,10 +195,10 @@ processEvent()
       }
     }
     break;
-  case SDL_JOYBUTTONDOWN:
+  case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
     SETBIT(control_status, CONTROL_FIRE);
     break;
-  case SDL_JOYBUTTONUP:
+  case SDL_EVENT_JOYSTICK_BUTTON_UP:
     CLRBIT(control_status, CONTROL_FIRE);
     break;
 #endif

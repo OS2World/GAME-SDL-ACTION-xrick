@@ -18,7 +18,12 @@
 #include <stdlib.h>  /* atoi */
 #include <string.h>  /* strcasecmp */
 
-#include <SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <SDL3/SDL.h>
+#include "sdl12_compat.h"
 
 #include "system.h"
 #include "config.h"
@@ -37,8 +42,9 @@ typedef struct {
   int code;
 } sdlcodes_t;
 
-static sdlcodes_t sdlcodes[SDLK_LAST] = {
+static sdlcodes_t sdlcodes[] = {
 #include "sdlcodes.e"
+  , { "", 0 }
 };
 
 int sysarg_args_period = 0;

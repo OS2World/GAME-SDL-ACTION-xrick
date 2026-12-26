@@ -11,7 +11,12 @@
  * You must not remove this notice, or any other, from this software.
  */
 
-#include <SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <SDL3/SDL.h>
+#include "sdl12_compat.h"
 #include <stdlib.h>
 #include <memory.h>
 
@@ -25,6 +30,14 @@
 #include "debug.h"
 #include "data.h"
 
+#include <SDL3/SDL.h>
+
+#ifndef SDL_MIX_MAXVOLUME
+#define SDL_MIX_MAXVOLUME 128
+#endif
+
+static SDL_AudioStream *stream_out;
+
 #define ADJVOL(S) (((S)*sndVol)/SDL_MIX_MAXVOLUME)
 
 static U8 isAudioActive = FALSE;
@@ -34,16 +47,11 @@ static U8 sndVol = SDL_MIX_MAXVOLUME;  /* internal volume */
 static U8 sndUVol = SYSSND_MAXVOL;  /* user-selected volume */
 static U8 sndMute = FALSE;  /* mute flag */
 
-static SDL_mutex *sndlock;
+static SDL_Mutex *sndlock;
 
 /*
  * prototypes
  */
-static int sdlRWops_open(SDL_RWops *context, char *name);
-static int sdlRWops_seek(SDL_RWops *context, int offset, int whence);
-static int sdlRWops_read(SDL_RWops *context, void *ptr, int size, int maxnum);
-static int sdlRWops_write(SDL_RWops *context, const void *ptr, int size, int num);
-static int sdlRWops_close(SDL_RWops *context);
 static void end_channel(U8);
 
 /*
@@ -59,7 +67,7 @@ void syssnd_callback(UNUSED(void *userdata), U8 *stream, int len)
   S16 s;
   U32 i;
 
-  SDL_mutexP(sndlock);
+  SDL_LockMutex(sndlock);
 
   for (i = 0; i < (U32)len; i++) {
     s = 0;
@@ -99,7 +107,22 @@ void syssnd_callback(UNUSED(void *userdata), U8 *stream, int len)
 
   memcpy(stream, stream, len);
 
-  SDL_mutexV(sndlock);
+  SDL_UnlockMutex(sndlock);
+}
+
+static void SDLCALL
+stream_callback(void *userdata, SDL_AudioStream *stream, int additional, int total)
+{
+  static U8 buf[1024];
+
+  (void)userdata;
+  (void)total;
+  while (additional > 0) {
+    int n = additional < (int)sizeof(buf) ? additional : (int)sizeof(buf);
+    syssnd_callback(NULL, buf, n);
+    SDL_PutAudioStreamData(stream, buf, n);
+    additional -= n;
+  }
 }
 
 static void
@@ -114,10 +137,10 @@ end_channel(U8 c)
 void
 syssnd_init(void)
 {
-  SDL_AudioSpec desired, obtained;
+  SDL_AudioSpec desired;
   U16 c;
 
-  if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
+  if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
     IFDEBUG_AUDIO(
       sys_printf("xrick/audio: can not initialize audio subsystem\n");
       );
@@ -125,13 +148,11 @@ syssnd_init(void)
   }
 
   desired.freq = SYSSND_FREQ;
-  desired.format = AUDIO_U8;
+  desired.format = SDL_AUDIO_U8;
   desired.channels = SYSSND_CHANNELS;
-  desired.samples = SYSSND_MIXSAMPLES;
-  desired.callback = syssnd_callback;
-  desired.userdata = NULL;
 
-  if (SDL_OpenAudio(&desired, &obtained) < 0) {
+  stream_out = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &desired, stream_callback, NULL);
+  if (!stream_out) {
     IFDEBUG_AUDIO(
       sys_printf("xrick/audio: can not open audio (%s)\n", SDL_GetError());
       );
@@ -141,7 +162,7 @@ syssnd_init(void)
   sndlock = SDL_CreateMutex();
   if (sndlock == NULL) {
     IFDEBUG_AUDIO(sys_printf("xrick/audio: can not create lock\n"););
-    SDL_CloseAudio();
+    SDL_DestroyAudioStream(stream_out);
     return;
   }
 
@@ -154,7 +175,7 @@ syssnd_init(void)
     channel[c].loop = 0;  /* deactivate */
 
 	isAudioActive = TRUE;
-	SDL_PauseAudio(0);
+	SDL_ResumeAudioStreamDevice(stream_out);
 }
 
 /*
@@ -165,7 +186,7 @@ syssnd_shutdown(void)
 {
   if (!isAudioActive) return;
 
-  SDL_CloseAudio();
+  SDL_DestroyAudioStream(stream_out);
   SDL_DestroyMutex(sndlock);
   isAudioActive = FALSE;
 }
@@ -179,9 +200,9 @@ syssnd_shutdown(void)
 void
 syssnd_toggleMute(void)
 {
-  SDL_mutexP(sndlock);
+  SDL_LockMutex(sndlock);
   sndMute = !sndMute;
-  SDL_mutexV(sndlock);
+  SDL_UnlockMutex(sndlock);
 }
 
 void
@@ -190,9 +211,9 @@ syssnd_vol(S8 d)
   if ((d < 0 && sndUVol > 0) ||
       (d > 0 && sndUVol < SYSSND_MAXVOL)) {
     sndUVol += d;
-    SDL_mutexP(sndlock);
+    SDL_LockMutex(sndlock);
     sndVol = SDL_MIX_MAXVOLUME * sndUVol / SYSSND_MAXVOL;
-    SDL_mutexV(sndlock);
+    SDL_UnlockMutex(sndlock);
   }
 }
 
@@ -215,7 +236,7 @@ syssnd_play(sound_t *sound, S8 loop)
   if (sound == NULL) return -1;
 
   c = 0;
-  SDL_mutexP(sndlock);
+  SDL_LockMutex(sndlock);
   while ((channel[c].snd != sound || channel[c].loop == 0) &&
 	 channel[c].loop != 0 &&
 	 c < SYSSND_MIXCHANNELS)
@@ -237,7 +258,7 @@ syssnd_play(sound_t *sound, S8 loop)
     channel[c].buf = sound->buf;
     channel[c].len = sound->len;
   }
-  SDL_mutexV(sndlock);
+  SDL_UnlockMutex(sndlock);
 
   return c;
 }
@@ -256,16 +277,16 @@ syssnd_pause(U8 pause, U8 clear)
   if (!isAudioActive) return;
 
   if (clear == TRUE) {
-    SDL_mutexP(sndlock);
+    SDL_LockMutex(sndlock);
     for (c = 0; c < SYSSND_MIXCHANNELS; c++)
       channel[c].loop = 0;
-    SDL_mutexV(sndlock);
+    SDL_UnlockMutex(sndlock);
   }
 
   if (pause == TRUE)
-    SDL_PauseAudio(1);
+    SDL_PauseAudioStreamDevice(stream_out);
   else
-    SDL_PauseAudio(0);
+    SDL_ResumeAudioStreamDevice(stream_out);
 }
 
 /*
@@ -277,9 +298,9 @@ syssnd_stopchan(S8 chan)
   if (chan < 0 || chan > SYSSND_MIXCHANNELS)
     return;
 
-  SDL_mutexP(sndlock);
+  SDL_LockMutex(sndlock);
   if (channel[chan].snd) end_channel(chan);
-  SDL_mutexV(sndlock);
+  SDL_UnlockMutex(sndlock);
 }
 
 /*
@@ -292,10 +313,10 @@ syssnd_stopsound(sound_t *sound)
 
 	if (!sound) return;
 
-	SDL_mutexP(sndlock);
+	SDL_LockMutex(sndlock);
 	for (i = 0; i < SYSSND_MIXCHANNELS; i++)
 		if (channel[i].snd == sound) end_channel(i);
-	SDL_mutexV(sndlock);
+	SDL_UnlockMutex(sndlock);
 }
 
 /*
@@ -307,10 +328,10 @@ syssnd_isplaying(sound_t *sound)
 	U8 i, playing;
 
 	playing = 0;
-	SDL_mutexP(sndlock);
+	SDL_LockMutex(sndlock);
 	for (i = 0; i < SYSSND_MIXCHANNELS; i++)
 		if (channel[i].snd == sound) playing = 1;
-	SDL_mutexV(sndlock);
+	SDL_UnlockMutex(sndlock);
 	return playing;
 }
 
@@ -323,10 +344,10 @@ syssnd_stopall(void)
 {
 	U8 i;
 
-	SDL_mutexP(sndlock);
+	SDL_LockMutex(sndlock);
 	for (i = 0; i < SYSSND_MIXCHANNELS; i++)
 		if (channel[i].snd) end_channel(i);
-	SDL_mutexV(sndlock);
+	SDL_UnlockMutex(sndlock);
 }
 
 /*
@@ -336,34 +357,37 @@ sound_t *
 syssnd_load(char *name)
 {
 	sound_t *s;
-	SDL_RWops *context;
 	SDL_AudioSpec audiospec;
+	data_file_t *f;
+	U8 *raw = NULL;
+	size_t size = 0, room = 0;
+	int n;
 
-	/* alloc context */
-	context = malloc(sizeof(SDL_RWops));
-	context->seek = sdlRWops_seek;
-	context->read = sdlRWops_read;
-	context->write = sdlRWops_write;
-	context->close = sdlRWops_close;
+	/* the WAV may sit inside data.zip: read it into memory first */
+	f = data_file_open(name);
+	if (!f) return NULL;
+	do {
+		if (room - size < 4096) {
+			room += 65536;
+			raw = realloc(raw, room);
+		}
+		n = data_file_read(f, raw + size, 1, 4096);
+		if (n > 0) size += n;
+	} while (n > 0);
+	data_file_close(f);
 
-	/* open */
-	if (sdlRWops_open(context, name) == -1)
-		return NULL;
-
-	/* alloc sound */
 	s = malloc(sizeof(sound_t));
 #ifdef DEBUG
 	s->name = malloc(strlen(name) + 1);
 	strncpy(s->name, name, strlen(name) + 1);
 #endif
-
-	/* read */
-	/* second param == 1 -> close source once read */
-	if (!SDL_LoadWAV_RW(context, 1, &audiospec, &(s->buf), &(s->len)))
+	if (!SDL_LoadWAV_IO(SDL_IOFromConstMem(raw, size), true, &audiospec, &(s->buf), &(s->len)))
 	{
+		free(raw);
 		free(s);
 		return NULL;
 	}
+	free(raw);
 
 	s->dispose = FALSE;
 
@@ -377,54 +401,9 @@ void
 syssnd_free(sound_t *s)
 {
 	if (!s) return;
-	if (s->buf) SDL_FreeWAV(s->buf);
+	if (s->buf) SDL_free(s->buf);
 	s->buf = NULL;
 	s->len = 0;
-}
-
-/*
- *
- */
-static int
-sdlRWops_open(SDL_RWops *context, char *name)
-{
-	data_file_t *f;
-
-	f = data_file_open(name);
-	if (!f) return -1;
-	context->hidden.unknown.data1 = (void *)f;
-
-	return 0;
-}
-
-static int
-sdlRWops_seek(SDL_RWops *context, int offset, int whence)
-{
-	return data_file_seek((data_file_t *)(context->hidden.unknown.data1), offset, whence);
-}
-
-static int
-sdlRWops_read(SDL_RWops *context, void *ptr, int size, int maxnum)
-{
-	return data_file_read((data_file_t *)(context->hidden.unknown.data1), ptr, size, maxnum);
-}
-
-static int
-sdlRWops_write(SDL_RWops *context, const void *ptr, int size, int num)
-{
-	/* not implemented */
-	return -1;
-}
-
-static int
-sdlRWops_close(SDL_RWops *context)
-{
-	if (context)
-	{
-		data_file_close((data_file_t *)(context->hidden.unknown.data1));
-		free(context);
-	}
-	return 0;
 }
 
 #endif /* ENABLE_SOUND */

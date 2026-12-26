@@ -11,7 +11,12 @@
  * You must not remove this notice, or any other, from this software.
  */
 
-#include <SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <SDL3/SDL.h>
+#include "sdl12_compat.h"
 
 #include "config.h"
 
@@ -27,7 +32,7 @@ sysjoy_init(void)
 {
   U8 i, jcount;
 
-  if (SDL_InitSubSystem(SDL_INIT_JOYSTICK) < 0) {
+  if (!SDL_InitSubSystem(SDL_INIT_JOYSTICK)) {
     IFDEBUG_JOYSTICK(
       sys_printf("xrick/joystick: can not initialize joystick subsystem\n");
       );
@@ -42,7 +47,7 @@ sysjoy_init(void)
 
   /* use the first joystick that we can open */
   for (i = 0; i < jcount; i++) {
-    j = SDL_JoystickOpen(i);
+    j = SDL_OpenJoystick(i);
     if (j)
       break;
   }
@@ -55,7 +60,7 @@ void
 sysjoy_shutdown(void)
 {
   if (j)
-    SDL_JoystickClose(j);
+    SDL_CloseJoystick(j);
 }
 
 #endif /* ENABLE_JOYSTICK */
